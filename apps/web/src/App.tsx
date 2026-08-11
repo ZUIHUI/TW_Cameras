@@ -30,6 +30,13 @@ import {
   getRoutes
 } from "./api";
 import { readCameraCatalogCache, writeCameraCatalogCache } from "./cameraCatalogCache";
+import {
+  safeMatchMedia,
+  safeStorageRemove,
+  safeStorageSet,
+  safeWatchPosition,
+  subscribeMediaQuery
+} from "./browserSafety";
 import { CameraMap } from "./components/CameraMap";
 import { DetailPanel } from "./components/DetailPanel";
 import { NavigationHud } from "./components/NavigationHud";
@@ -359,7 +366,7 @@ export default function App() {
   }, [navigationActive]);
 
   useEffect(() => {
-    localStorage.setItem(navigationMuteStorageKey, navigationMuted ? "1" : "0");
+    safeStorageSet(() => window.localStorage, navigationMuteStorageKey, navigationMuted ? "1" : "0");
   }, [navigationMuted]);
 
   useEffect(() => {
@@ -398,7 +405,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(favoriteStorageKey, JSON.stringify([...favorites]));
+    safeStorageSet(() => window.localStorage, favoriteStorageKey, JSON.stringify([...favorites]));
   }, [favorites]);
 
   useEffect(() => {
@@ -413,12 +420,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const query = window.matchMedia(MOBILE_BREAKPOINT_QUERY);
+    const query = safeMatchMedia(window.matchMedia?.bind(window), MOBILE_BREAKPOINT_QUERY);
+    if (!query) return;
     const syncViewport = () => setIsMobileViewport(query.matches);
 
     syncViewport();
-    query.addEventListener("change", syncViewport);
-    return () => query.removeEventListener("change", syncViewport);
+    return subscribeMediaQuery(query, syncViewport);
   }, []);
 
   useEffect(
@@ -776,7 +783,8 @@ export default function App() {
 
     locationRequestInFlight.current = true;
     setLoadingLocation(true);
-    locationWatchIdRef.current = navigator.geolocation.watchPosition(
+    const watchId = safeWatchPosition(
+      navigator.geolocation,
       handleLocationWatchSuccess,
       handleLocationWatchError(options.silent),
       {
@@ -785,6 +793,11 @@ export default function App() {
         timeout: 15000
       }
     );
+    if (watchId === undefined) {
+      handleLocationWatchError(options.silent)();
+      return;
+    }
+    locationWatchIdRef.current = watchId;
   }
 
   function handleLocationWatchSuccess(position: GeolocationPosition) {
@@ -1624,7 +1637,7 @@ export default function App() {
     setNavigationPhase("arrived");
     setNavigationOverview(false);
     setNavigationStatusMessage("");
-    sessionStorage.removeItem(navigationSessionStorageKey);
+    safeStorageRemove(() => window.sessionStorage, navigationSessionStorageKey);
     void releaseWakeLock();
   }
 
@@ -1640,7 +1653,7 @@ export default function App() {
     preparedNavigationRouteRef.current = undefined;
     spokenNavigationKeysRef.current.clear();
     cancelNavigationSpeech();
-    sessionStorage.removeItem(navigationSessionStorageKey);
+    safeStorageRemove(() => window.sessionStorage, navigationSessionStorageKey);
     void releaseWakeLock();
   }
 
@@ -1691,7 +1704,7 @@ export default function App() {
 
   function dismissSavedNavigation() {
     setSavedNavigation(undefined);
-    sessionStorage.removeItem(navigationSessionStorageKey);
+    safeStorageRemove(() => window.sessionStorage, navigationSessionStorageKey);
   }
 
   function openMobileFavorites() {
@@ -2852,12 +2865,12 @@ function MapHud({
   const className = ["map-hud", expanded ? "expanded" : "", target ? "" : "no-weather"].filter(Boolean).join(" ");
 
   useEffect(() => {
-    const query = window.matchMedia(MOBILE_BREAKPOINT_QUERY);
+    const query = safeMatchMedia(window.matchMedia?.bind(window), MOBILE_BREAKPOINT_QUERY);
+    if (!query) return;
     const syncInteractive = () => setInteractive(query.matches);
 
     syncInteractive();
-    query.addEventListener("change", syncInteractive);
-    return () => query.removeEventListener("change", syncInteractive);
+    return subscribeMediaQuery(query, syncInteractive);
   }, []);
 
   return (
@@ -3080,11 +3093,7 @@ function loadTimeThemePreference(): TimeTheme | undefined {
 }
 
 function saveTimeThemePreference(theme: TimeTheme) {
-  try {
-    localStorage.setItem(timeThemeStorageKey, theme);
-  } catch {
-    // Ignore private-mode or quota failures; the current session still updates.
-  }
+  safeStorageSet(() => window.localStorage, timeThemeStorageKey, theme);
 }
 
 function isTimeTheme(value: unknown): value is TimeTheme {
@@ -3092,7 +3101,8 @@ function isTimeTheme(value: unknown): value is TimeTheme {
 }
 
 function getIsMobileViewport() {
-  return typeof window !== "undefined" ? window.matchMedia(MOBILE_BREAKPOINT_QUERY).matches : false;
+  if (typeof window === "undefined") return false;
+  return safeMatchMedia(window.matchMedia?.bind(window), MOBILE_BREAKPOINT_QUERY)?.matches ?? false;
 }
 
 function getEmptyStateText({
@@ -3269,11 +3279,7 @@ function loadNavigationMuted() {
 }
 
 function saveNavigationSession(session: SavedNavigationSession) {
-  try {
-    sessionStorage.setItem(navigationSessionStorageKey, JSON.stringify(session));
-  } catch {
-    // Navigation continues when session storage is unavailable or full.
-  }
+  safeStorageSet(() => window.sessionStorage, navigationSessionStorageKey, JSON.stringify(session));
 }
 
 function loadNavigationSession(): SavedNavigationSession | undefined {
@@ -3289,7 +3295,7 @@ function loadNavigationSession(): SavedNavigationSession | undefined {
       typeof value.selectedRouteId !== "string" ||
       !value.progress
     ) {
-      sessionStorage.removeItem(navigationSessionStorageKey);
+      safeStorageRemove(() => window.sessionStorage, navigationSessionStorageKey);
       return undefined;
     }
     return value as SavedNavigationSession;

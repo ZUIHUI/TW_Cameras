@@ -7,10 +7,46 @@
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
+    <style>
+      .app-boot-fallback {
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        box-sizing: border-box;
+        padding: 24px;
+        background: #f4f7fb;
+        color: #17324d;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        text-align: center;
+      }
+      .app-boot-fallback strong { display: block; margin-bottom: 8px; font-size: 20px; }
+      .app-boot-fallback span { color: #5f7185; font-size: 14px; }
+    </style>
     <title>台灣即時影像</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="app-boot-fallback" role="status">
+        <div>
+          <strong>台灣即時影像載入中</strong>
+          <span data-boot-status>正在準備地圖與即時資料…</span>
+        </div>
+      </main>
+    </div>
+    <script>
+      (() => {
+        const updateBootStatus = (message) => {
+          const status = document.querySelector("[data-boot-status]");
+          if (status) status.textContent = message;
+        };
+        window.addEventListener("error", () => updateBootStatus("啟動失敗，請重新載入頁面。"));
+        window.addEventListener("unhandledrejection", () => updateBootStatus("資料載入失敗，請重新載入頁面。"));
+        window.setTimeout(
+          () => updateBootStatus("載入時間較久，請確認網路後重新載入。"),
+          12000
+        );
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
