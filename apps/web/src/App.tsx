@@ -11,6 +11,7 @@ import {
   Navigation,
   RefreshCw,
   Search,
+  Settings2,
   Sun,
   Star,
   Video,
@@ -39,6 +40,7 @@ import {
 } from "./browserSafety";
 import { CameraMap } from "./components/CameraMap";
 import { DetailPanel } from "./components/DetailPanel";
+import { FavoriteCategoryDialog } from "./components/FavoriteCategoryDialog";
 import { NavigationHud } from "./components/NavigationHud";
 import { NavigationPlanner } from "./components/NavigationPlanner";
 import {
@@ -76,6 +78,15 @@ import {
   speakNavigationAnnouncement
 } from "./navigationVoice";
 import { getCurrentTimeTheme, type TimeTheme } from "./timeTheme";
+import {
+  favoriteCategoryLabel,
+  favoriteStorageKey,
+  matchesFavoriteCategoryFilter,
+  parseFavoriteCollection,
+  serializeFavoriteCollection,
+  type FavoriteCategoryFilter,
+  type FavoriteCollection
+} from "./favoriteStore";
 import type {
   Camera,
   CameraCatalogResponse,
@@ -102,7 +113,6 @@ const cameraFilterOptions: Array<{ id: CameraFilter; label: string }> = [
   { id: "scenic", label: "風景區" }
 ];
 
-const favoriteStorageKey = "taiwan-live-cam:favorites";
 const timeThemeStorageKey = "taiwan-live-cam:time-theme";
 type FocusedListFilter = Extract<CameraFilter, "scenic" | "favorites">;
 type ControlPanelSnap = "hidden" | "half" | "full";
@@ -141,7 +151,10 @@ export default function App() {
   });
   const [rainModeActive, setRainModeActive] = useState(false);
   const [radarOpacity, setRadarOpacity] = useState(0.68);
-  const [favorites, setFavorites] = useState<Set<string>>(() => loadFavorites());
+  const [favoriteCollection, setFavoriteCollection] = useState<FavoriteCollection>(() => loadFavoriteCollection());
+  const [favoriteCategoryFilter, setFavoriteCategoryFilter] = useState<FavoriteCategoryFilter>(undefined);
+  const [favoriteDialogCamera, setFavoriteDialogCamera] = useState<Camera>();
+  const [favoriteManagerOpen, setFavoriteManagerOpen] = useState(false);
   const [userLocation, setUserLocation] = useState<UserLocation | undefined>();
   const [userLocationFocusRequest, setUserLocationFocusRequest] = useState(0);
   const [locationFollowActive, setLocationFollowActive] = useState(false);
@@ -239,6 +252,7 @@ export default function App() {
   navigationMutedRef.current = navigationMuted;
 
   const summary = catalog?.summary;
+  const favorites = useMemo(() => new Set(Object.keys(favoriteCollection.items)), [favoriteCollection.items]);
   const nearbyTourismTarget = useMemo<ObservationTarget | undefined>(() => {
     return mapDataTarget;
   }, [mapDataTarget]);
@@ -405,8 +419,21 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    safeStorageSet(() => window.localStorage, favoriteStorageKey, JSON.stringify([...favorites]));
-  }, [favorites]);
+    safeStorageSet(
+      () => window.localStorage,
+      favoriteStorageKey,
+      serializeFavoriteCollection(favoriteCollection)
+    );
+  }, [favoriteCollection]);
+
+  useEffect(() => {
+    if (
+      typeof favoriteCategoryFilter === "string" &&
+      !favoriteCollection.categories.some((category) => category.id === favoriteCategoryFilter)
+    ) {
+      setFavoriteCategoryFilter(undefined);
+    }
+  }, [favoriteCategoryFilter, favoriteCollection.categories]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -665,7 +692,7 @@ export default function App() {
 
   useEffect(() => {
     setVisibleCount(80);
-  }, [cameraFilter, query, rainModeActive, rainObservationTarget, visibleLayers.cameras]);
+  }, [cameraFilter, favoriteCategoryFilter, query, rainModeActive, rainObservationTarget, visibleLayers.cameras]);
 
   useEffect(() => {
     const keyword = query.trim();
@@ -1010,16 +1037,24 @@ export default function App() {
     }
   }
 
-  function toggleFavorite(cameraId: string) {
-    setFavorites((current) => {
-      const next = new Set(current);
-      if (next.has(cameraId)) {
-        next.delete(cameraId);
-      } else {
-        next.add(cameraId);
-      }
-      return next;
-    });
+  function openFavoriteDialog(camera: Camera) {
+    setFavoriteManagerOpen(false);
+    setFavoriteDialogCamera(camera);
+  }
+
+  function openFavoriteManager() {
+    setFavoriteDialogCamera(undefined);
+    setFavoriteManagerOpen(true);
+  }
+
+  function closeFavoriteDialog() {
+    setFavoriteDialogCamera(undefined);
+    setFavoriteManagerOpen(false);
+  }
+
+  function commitFavoriteCollection(collection: FavoriteCollection) {
+    setFavoriteCollection(collection);
+    closeFavoriteDialog();
   }
 
   function toggleLayer(layer: keyof VisibleLayers) {
@@ -1105,7 +1140,8 @@ export default function App() {
       const matchesFilter =
         cameraFilter === "all" ||
         cameraFilter === "nearby" ||
-        (cameraFilter === "favorites" && favorites.has(camera.id)) ||
+        (cameraFilter === "favorites" &&
+          matchesFavoriteCategoryFilter(favoriteCollection, camera.id, favoriteCategoryFilter)) ||
         camera.category === cameraFilter;
 
       if (!matchesFilter) return false;
@@ -1124,7 +1160,7 @@ export default function App() {
     }
 
     return filtered;
-  }, [catalog?.cameras, cameraFilter, favorites, query, rainModeActive, rainObservationTarget, searchPlace, userLocation, visibleLayers.cameras]);
+  }, [catalog?.cameras, cameraFilter, favoriteCategoryFilter, favoriteCollection.items, favorites, query, rainModeActive, rainObservationTarget, searchPlace, userLocation, visibleLayers.cameras]);
 
   const localSearchMatches = useMemo(() => {
     const normalizedQuery = normalize(query);
@@ -1227,6 +1263,14 @@ export default function App() {
 
   const favoriteCount = favorites.size;
   const selectedIsFavorite = selectedCamera ? favorites.has(selectedCamera.id) : false;
+  const selectedFavoriteCategoryLabel = selectedCamera && selectedIsFavorite
+    ? favoriteCategoryLabel(favoriteCollection, selectedCamera.id)
+    : undefined;
+  const activeFavoriteCategoryLabel = favoriteCategoryFilter === null
+    ? "未分類"
+    : typeof favoriteCategoryFilter === "string"
+      ? favoriteCollection.categories.find((category) => category.id === favoriteCategoryFilter)?.name
+      : undefined;
   const isFocusedList = Boolean(focusedListFilter);
   const listDistanceOrigin = rainModeActive ? rainObservationTarget : searchPlace ?? (cameraFilter === "nearby" ? userLocation : undefined);
   const rainWeather = selectedCamera ? environment : rainEnvironment;
@@ -1236,6 +1280,7 @@ export default function App() {
   const totalFilteredCount = filteredCameras.length;
   const canLoadMore = filteredCameras.length > visibleCameras.length;
   const emptyStateText = getEmptyStateText({
+    activeFavoriteCategoryLabel,
     cameraFilter,
     favoriteCount,
     hasVisibleLayer: visibleLayers.cameras
@@ -1851,6 +1896,11 @@ export default function App() {
                     <small>
                       {formatCountyTown(camera)} · {categoryLabel(camera.category)} · {camera.streamType.toUpperCase()}
                     </small>
+                    {favorites.has(camera.id) && (
+                      <small className="favorite-category-label">
+                        收藏：{favoriteCategoryLabel(favoriteCollection, camera.id)}
+                      </small>
+                    )}
                     {distanceText && <span className="camera-distance">{distanceText}</span>}
                   </span>
                 </span>
@@ -2056,8 +2106,56 @@ export default function App() {
           <Star size={18} />
           <span>已收藏 {favoriteCount.toLocaleString("zh-TW")} 個攝影機</span>
         </div>
+        {renderFavoriteCategoryControls()}
         {renderMobilePointList()}
       </div>
+    );
+  }
+
+  function renderFavoriteCategoryControls() {
+    const uncategorizedCount = Object.values(favoriteCollection.items).filter((categoryId) => categoryId === null).length;
+
+    return (
+      <section className="favorite-category-controls" aria-label="收藏分類篩選">
+        <div className="category-row favorite-category-filter-row">
+          <button
+            aria-pressed={favoriteCategoryFilter === undefined}
+            className={favoriteCategoryFilter === undefined ? "chip active" : "chip"}
+            onClick={() => setFavoriteCategoryFilter(undefined)}
+            type="button"
+          >
+            全部 {favoriteCount}
+          </button>
+          <button
+            aria-pressed={favoriteCategoryFilter === null}
+            className={favoriteCategoryFilter === null ? "chip active" : "chip"}
+            onClick={() => setFavoriteCategoryFilter(null)}
+            type="button"
+          >
+            未分類 {uncategorizedCount}
+          </button>
+          {favoriteCollection.categories.map((category) => {
+            const categoryCount = Object.values(favoriteCollection.items).filter(
+              (categoryId) => categoryId === category.id
+            ).length;
+            return (
+              <button
+                aria-pressed={favoriteCategoryFilter === category.id}
+                className={favoriteCategoryFilter === category.id ? "chip active" : "chip"}
+                key={category.id}
+                onClick={() => setFavoriteCategoryFilter(category.id)}
+                type="button"
+              >
+                {category.name} {categoryCount}
+              </button>
+            );
+          })}
+        </div>
+        <button className="action-button favorite-manage-button" onClick={openFavoriteManager} type="button">
+          <Settings2 size={16} />
+          管理分類
+        </button>
+      </section>
     );
   }
 
@@ -2273,6 +2371,8 @@ export default function App() {
           ))}
         </div>
 
+        {cameraFilter === "favorites" && renderFavoriteCategoryControls()}
+
         <section className="layer-panel" aria-label="圖層與來源">
           <div className="panel-title">
             <Layers size={17} />
@@ -2437,6 +2537,11 @@ export default function App() {
                     <small>
                       {formatCountyTown(camera)} · {categoryLabel(camera.category)} · {camera.streamType.toUpperCase()}
                     </small>
+                    {favorites.has(camera.id) && (
+                      <small className="favorite-category-label">
+                        收藏：{favoriteCategoryLabel(favoriteCollection, camera.id)}
+                      </small>
+                    )}
                     {distanceText && <span className="camera-distance">{distanceText}</span>}
                   </span>
                 </span>
@@ -2614,12 +2719,23 @@ export default function App() {
           camera={selectedCamera}
           environment={environment}
           environmentError={environmentError}
+          favoriteCategoryLabel={selectedFavoriteCategoryLabel}
           isFavorite={selectedIsFavorite}
           onClose={() => {
             setSelectedCamera(undefined);
             setActiveMobileSheet(undefined);
           }}
-          onToggleFavorite={() => toggleFavorite(selectedCamera.id)}
+          onToggleFavorite={() => openFavoriteDialog(selectedCamera)}
+        />
+      )}
+
+      {(favoriteDialogCamera || favoriteManagerOpen) && (
+        <FavoriteCategoryDialog
+          camera={favoriteDialogCamera}
+          collection={favoriteCollection}
+          key={favoriteDialogCamera ? `camera:${favoriteDialogCamera.id}` : "manager"}
+          onCancel={closeFavoriteDialog}
+          onCommit={commitFavoriteCollection}
         />
       )}
 
@@ -3073,13 +3189,12 @@ function MapLegend() {
   );
 }
 
-function loadFavorites(): Set<string> {
+function loadFavoriteCollection(): FavoriteCollection {
   try {
     const raw = localStorage.getItem(favoriteStorageKey);
-    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-    return new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []);
+    return parseFavoriteCollection(raw);
   } catch {
-    return new Set();
+    return parseFavoriteCollection(null);
   }
 }
 
@@ -3106,10 +3221,12 @@ function getIsMobileViewport() {
 }
 
 function getEmptyStateText({
+  activeFavoriteCategoryLabel,
   cameraFilter,
   favoriteCount,
   hasVisibleLayer
 }: {
+  activeFavoriteCategoryLabel?: string;
   cameraFilter: CameraFilter;
   favoriteCount: number;
   hasVisibleLayer: boolean;
@@ -3119,6 +3236,9 @@ function getEmptyStateText({
   }
 
   if (cameraFilter === "favorites") {
+    if (activeFavoriteCategoryLabel) {
+      return `「${activeFavoriteCategoryLabel}」目前沒有可顯示的收藏點位。`;
+    }
     return favoriteCount
       ? "收藏清單目前沒有可顯示的攝影機。"
       : "尚未收藏攝影機。開啟任一攝影機後可按愛心加入收藏。";

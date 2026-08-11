@@ -9,6 +9,7 @@ interface DetailPanelProps {
   camera?: Camera;
   environment?: EnvironmentSummary;
   environmentError: string;
+  favoriteCategoryLabel?: string;
   isFavorite: boolean;
   onClose: () => void;
   onToggleFavorite: () => void;
@@ -18,6 +19,7 @@ export function DetailPanel({
   camera,
   environment,
   environmentError,
+  favoriteCategoryLabel,
   isFavorite,
   onClose,
   onToggleFavorite
@@ -33,9 +35,18 @@ export function DetailPanel({
           <p>
             {camera.source}
           </p>
+          {isFavorite && favoriteCategoryLabel && (
+            <span className="detail-favorite-category">收藏：{favoriteCategoryLabel}</span>
+          )}
         </div>
         <div className="detail-actions">
-          <button className="icon-button" type="button" onClick={onToggleFavorite} title="切換收藏">
+          <button
+            aria-label={isFavorite ? "管理收藏分類" : "加入收藏"}
+            className="icon-button"
+            type="button"
+            onClick={onToggleFavorite}
+            title={isFavorite ? "管理收藏分類" : "加入收藏"}
+          >
             <Heart size={19} fill={isFavorite ? "currentColor" : "none"} />
           </button>
           <button className="icon-button" type="button" onClick={onClose} title="關閉詳情">
