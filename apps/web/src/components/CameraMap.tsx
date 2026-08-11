@@ -16,6 +16,7 @@ import {
   createInteractionVisibilityRecovery,
   type InteractionVisibilityRecovery
 } from "../mapInteractionRecovery";
+import { projectOverlayPosition } from "../mapOverlayProjection";
 import { decodePolyline, offsetCoordinate } from "../navigationEngine";
 import {
   RADAR_OVERLAY_SUPPRESSION_MAX_MS,
@@ -877,7 +878,10 @@ function createUserLocationOverlay(map: google.maps.Map): UserLocationOverlay {
 
     draw() {
       if (!this.element || !this.position) return;
-      const point = this.getProjection().fromLatLngToDivPixel(new google.maps.LatLng(this.position));
+      const point = projectOverlayPosition(
+        this.getProjection() || undefined,
+        new google.maps.LatLng(this.position)
+      );
       if (!point) return;
       this.element.style.left = `${point.x}px`;
       this.element.style.top = `${point.y}px`;
