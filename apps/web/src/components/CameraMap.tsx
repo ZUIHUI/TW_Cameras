@@ -11,11 +11,21 @@ import {
 } from "../cameraMarkerSync";
 import { GOOGLE_MAPS_API_KEY, loadGoogleMaps } from "../googleMaps";
 import { isFiniteNumber, normalizeHeading } from "../locationHeading";
+import {
+  cameraMapRenderingMode,
+  createInteractionVisibilityRecovery,
+  type InteractionVisibilityRecovery
+} from "../mapInteractionRecovery";
 import { decodePolyline, offsetCoordinate } from "../navigationEngine";
+import {
+  RADAR_OVERLAY_SUPPRESSION_MAX_MS,
+  radarImageEndpointUrl
+} from "../radarOverlayRendering";
 import type { TimeTheme } from "../timeTheme";
 import type { Camera, RadarOverlayResponse, RouteMode, RouteOption, SearchPlace, UserLocation } from "../types";
 
 const TAIWAN_CENTER = { lat: 23.75, lng: 121 };
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api";
 
 const markerColors: Record<Camera["category"], string> = {
   freeway: "#0e6b52",
@@ -106,11 +116,12 @@ export function CameraMap({
   const markerDataRef = useRef<Map<string, MarkerData>>(new Map());
   const markerDescriptorRef = useRef<Map<string, CameraMarkerDescriptor>>(new Map());
   const indexedMarkerKeysRef = useRef<Set<string>>(new Set());
-  const cameraMarkersSuppressedRef = useRef(false);
+  const markerVisibilityRecoveryRef = useRef<InteractionVisibilityRecovery | undefined>(undefined);
   const selectedMarkerKeyRef = useRef("");
   const accuracyCircleRef = useRef<google.maps.Circle | undefined>(undefined);
   const userLocationOverlayRef = useRef<UserLocationOverlay | undefined>(undefined);
   const radarOverlayRef = useRef<google.maps.GroundOverlay | undefined>(undefined);
+  const radarVisibilityRecoveryRef = useRef<InteractionVisibilityRecovery | undefined>(undefined);
   const searchMarkerRef = useRef<google.maps.Marker | undefined>(undefined);
   const navigationPolylineRefs = useRef<google.maps.Polyline[]>([]);
   const navigationEndpointMarkerRefs = useRef<google.maps.Marker[]>([]);
@@ -201,6 +212,7 @@ export function CameraMap({
         if (cancelled || !mapElementRef.current) return;
 
         const initialCamera = mapCameraStateRef.current;
+        const renderingMode = cameraMapRenderingMode(navigationActive);
         nextMap = new Map(mapElementRef.current, {
           backgroundColor: mapBackgroundColor(theme),
           cameraControl: false,
@@ -210,14 +222,15 @@ export function CameraMap({
           disableDefaultUI: true,
           fullscreenControl: false,
           gestureHandling: "greedy",
-          heading: initialCamera?.heading ?? 0,
+          heading: navigationActive ? (initialCamera?.heading ?? 0) : 0,
           headingInteractionEnabled: false,
-          isFractionalZoomEnabled: true,
+          isFractionalZoomEnabled: navigationActive,
           keyboardShortcuts: false,
           mapTypeControl: false,
           maxZoom: 18,
           minZoom: 6,
-          renderingType: RenderingType.VECTOR,
+          renderingType:
+            renderingMode === "vector" ? RenderingType.VECTOR : RenderingType.RASTER,
           rotateControl: false,
           streetViewControl: false,
           tilt: 0,
@@ -249,12 +262,12 @@ export function CameraMap({
       }
       setMap((current) => (current === nextMap ? undefined : current));
     };
-  }, [theme]);
+  }, [navigationActive, theme]);
 
   useEffect(() => {
     if (!map) return;
 
-    clustererRef.current = new CameraMarkerClusterer({
+    const clusterer = new CameraMarkerClusterer({
       map,
       markers: [],
       algorithm: new SuperClusterViewportAlgorithm({
@@ -284,10 +297,16 @@ export function CameraMap({
           })
       }
     });
+    clustererRef.current = clusterer;
+    markerVisibilityRecoveryRef.current = createInteractionVisibilityRecovery((visible) => {
+      clusterer.setRenderedMarkersVisible(visible);
+    });
 
     return () => {
-      clustererRef.current?.setMap(null);
-      clustererRef.current?.clearMarkers(true);
+      markerVisibilityRecoveryRef.current?.dispose();
+      markerVisibilityRecoveryRef.current = undefined;
+      clusterer.setMap(null);
+      clusterer.clearMarkers(true);
       markerCacheRef.current.forEach(({ marker }) => marker.setMap(null));
       markerCacheRef.current.clear();
       markerDataRef.current.clear();
@@ -317,8 +336,8 @@ export function CameraMap({
     if (!map) return;
 
     const syncViewportTarget = () => {
-      cameraMarkersSuppressedRef.current = false;
-      clustererRef.current?.setRenderedMarkersVisible(true);
+      markerVisibilityRecoveryRef.current?.restore();
+      radarVisibilityRecoveryRef.current?.restore();
 
       const nextBounds = map.getBounds();
       const nextCenter = map.getCenter();
@@ -347,21 +366,28 @@ export function CameraMap({
   useEffect(() => {
     if (!map) return;
 
-    const suppressCameraMarkers = () => {
-      if (cameraMarkersSuppressedRef.current) return;
-
-      cameraMarkersSuppressedRef.current = true;
-      clustererRef.current?.setRenderedMarkersVisible(false);
+    const suppressMapLayers = () => {
+      markerVisibilityRecoveryRef.current?.suppress();
+      radarVisibilityRecoveryRef.current?.suppress();
     };
     const dragListener = map.addListener("dragstart", () => {
-      suppressCameraMarkers();
+      suppressMapLayers();
       onUserMapGestureRef.current?.();
     });
-    const zoomListener = map.addListener("zoom_changed", suppressCameraMarkers);
+    const zoomListener = map.addListener("zoom_changed", suppressMapLayers);
+    const dragEndListener = map.addListener("dragend", () => {
+      markerVisibilityRecoveryRef.current?.restore();
+      radarVisibilityRecoveryRef.current?.restore();
+    });
+    const tilesLoadedListener = map.addListener("tilesloaded", () => {
+      markerVisibilityRecoveryRef.current?.restore();
+    });
 
     return () => {
       dragListener.remove();
       zoomListener.remove();
+      dragEndListener.remove();
+      tilesLoadedListener.remove();
     };
   }, [map]);
 
@@ -426,7 +452,7 @@ export function CameraMap({
     if (markersToRemove.length || markersToAdd.length) {
       clusterer.render();
     }
-    if (cameraMarkersSuppressedRef.current) {
+    if (markerVisibilityRecoveryRef.current?.isSuppressed()) {
       clusterer.setRenderedMarkersVisible(false);
     }
 
@@ -458,8 +484,8 @@ export function CameraMap({
       return;
     }
 
-    radarOverlayRef.current = new google.maps.GroundOverlay(
-      radarOverlay.imageUrl,
+    const overlay = new google.maps.GroundOverlay(
+      radarImageEndpointUrl(API_BASE_URL, radarOverlay.dateTime),
       {
         east: radarOverlay.bounds.east,
         north: radarOverlay.bounds.north,
@@ -471,13 +497,31 @@ export function CameraMap({
         opacity: radarOpacity
       }
     );
-    radarOverlayRef.current.setMap(map);
+    const visibilityRecovery = createInteractionVisibilityRecovery(
+      (visible) => {
+        overlay.setMap(visible ? map : null);
+      },
+      { maxSuppressionMs: RADAR_OVERLAY_SUPPRESSION_MAX_MS }
+    );
+    radarOverlayRef.current = overlay;
+    radarVisibilityRecoveryRef.current = visibilityRecovery;
+    overlay.setMap(map);
 
     return () => {
-      radarOverlayRef.current?.setMap(null);
-      radarOverlayRef.current = undefined;
+      visibilityRecovery.dispose(false);
+      overlay.setMap(null);
+      if (radarOverlayRef.current === overlay) {
+        radarOverlayRef.current = undefined;
+      }
+      if (radarVisibilityRecoveryRef.current === visibilityRecovery) {
+        radarVisibilityRecoveryRef.current = undefined;
+      }
     };
-  }, [map, radarOpacity, radarOverlay?.bounds.east, radarOverlay?.bounds.north, radarOverlay?.bounds.south, radarOverlay?.bounds.west, radarOverlay?.imageUrl]);
+  }, [map, radarOverlay?.bounds.east, radarOverlay?.bounds.north, radarOverlay?.bounds.south, radarOverlay?.bounds.west, radarOverlay?.dateTime]);
+
+  useEffect(() => {
+    radarOverlayRef.current?.setOpacity(radarOpacity);
+  }, [radarOpacity]);
 
   useEffect(() => {
     if (!map) return;

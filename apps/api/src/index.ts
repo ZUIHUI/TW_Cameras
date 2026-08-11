@@ -19,11 +19,13 @@ import {
 } from "./adapters/googlePlaces.js";
 import { getNearbyTourismSummary, parseNearbyTourismQuery } from "./adapters/nearbyTourism.js";
 import { getRadarOverlay } from "./adapters/radar.js";
+import { getRenderedRadarImage } from "./adapters/radarImage.js";
 import { getNearbyRainfallSummary, parseRainfallQuery } from "./adapters/rainfall.js";
 import { computeRoutes, parseRouteRequest } from "./adapters/routes.js";
 import { config } from "./config.js";
 import { UpstreamError } from "./http.js";
 import { sources } from "./sources.js";
+import { RADAR_IMAGE_CACHE_HEADERS } from "./vercel.js";
 
 const app = Fastify({
   logger: true
@@ -151,6 +153,14 @@ app.get("/api/radar", async () => {
       error: radar.error
     }
   };
+});
+
+app.get("/api/radar-image", async (_request, reply) => {
+  const image = await getRenderedRadarImage();
+  return reply
+    .headers(RADAR_IMAGE_CACHE_HEADERS)
+    .type("image/png")
+    .send(image.value);
 });
 
 app.get<{ Querystring: { lat?: string; lon?: string; radius?: string; limit?: string } }>("/api/rainfall", async (request, reply) => {

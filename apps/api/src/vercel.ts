@@ -9,6 +9,11 @@ export const CAMERA_CATALOG_CACHE_HEADERS = {
   "vercel-cdn-cache-control": "public, max-age=1200, stale-while-revalidate=86400"
 };
 
+export const RADAR_IMAGE_CACHE_HEADERS = {
+  "cache-control": "public, max-age=300",
+  "vercel-cdn-cache-control": "public, max-age=300, stale-while-revalidate=600"
+};
+
 export function cachedJson(data: unknown, init: ResponseInit = {}): Response {
   return Response.json(data, {
     ...init,

@@ -14,7 +14,7 @@ function configureGoogleMaps(apiKey: string) {
     key: apiKey,
     language: "zh-TW",
     region: "TW",
-    v: "weekly"
+    v: "quarterly"
   });
   configuredApiKey = apiKey;
   mapsLibraryPromise = undefined;
@@ -22,6 +22,9 @@ function configureGoogleMaps(apiKey: string) {
 
 export function loadGoogleMaps(apiKey = GOOGLE_MAPS_API_KEY) {
   configureGoogleMaps(apiKey);
-  mapsLibraryPromise ||= importLibrary("maps");
+  mapsLibraryPromise ||= importLibrary("maps").catch((error: unknown) => {
+    mapsLibraryPromise = undefined;
+    throw error;
+  });
   return mapsLibraryPromise;
 }
