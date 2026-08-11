@@ -16,7 +16,7 @@ import {
   createInteractionVisibilityRecovery,
   type InteractionVisibilityRecovery
 } from "../mapInteractionRecovery";
-import { projectOverlayPosition } from "../mapOverlayProjection";
+import { isMapOverlayProjectionReady, projectOverlayPosition } from "../mapOverlayProjection";
 import { decodePolyline, offsetCoordinate } from "../navigationEngine";
 import {
   RADAR_OVERLAY_SUPPRESSION_MAX_MS,
@@ -75,6 +75,11 @@ interface MapCameraState {
 }
 
 class CameraMarkerClusterer extends MarkerClusterer {
+  override render() {
+    if (!isMapOverlayProjectionReady(this.getProjection())) return;
+    super.render();
+  }
+
   setRenderedMarkersVisible(visible: boolean) {
     this.clusters.forEach(({ marker }) => {
       if (marker && isLegacyMarker(marker)) {
