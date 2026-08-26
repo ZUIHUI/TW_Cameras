@@ -4,6 +4,7 @@ import { AlertCircle, ExternalLink, Heart, ShieldCheck, Video, X } from "lucide-
 import { useEffect, useRef, useState } from "react";
 import { getCameraStreamUrl } from "../api";
 import type { Camera, EnvironmentSummary } from "../types";
+import { WebpageStreamPlayer } from "./WebpageStreamPlayer";
 
 interface DetailPanelProps {
   camera?: Camera;
@@ -133,10 +134,7 @@ function StreamPreview({ camera }: { camera: Camera }) {
     return (
       <div className="stream-preview">
         <div className="stream-frame webpage">
-          <div className="stream-fallback">
-            <Video size={28} />
-            <span>此來源禁止內嵌，請開啟來源檢視。</span>
-          </div>
+          <WebpageStreamPlayer title={camera.title} url={camera.streamUrl} />
         </div>
         <SourceLink camera={camera} />
       </div>
