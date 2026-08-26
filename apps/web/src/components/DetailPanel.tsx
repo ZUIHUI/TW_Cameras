@@ -1,8 +1,9 @@
 import type Hls from "hls.js";
 import type { ErrorData } from "hls.js";
 import { AlertCircle, ExternalLink, Heart, ShieldCheck, Video, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getCameraStreamUrl } from "../api";
+import { streamPlaybackSequence, type StreamPlaybackPhase } from "../streamPlayback";
 import type { Camera, EnvironmentSummary } from "../types";
 import { WebpageStreamPlayer } from "./WebpageStreamPlayer";
 
@@ -113,17 +114,7 @@ function StreamPreview({ camera }: { camera: Camera }) {
     return (
       <div className="stream-preview">
         <div className="stream-frame">
-          <img
-            alt={`${camera.title} 即時影像`}
-            onError={(event) => {
-              event.currentTarget.style.display = "none";
-            }}
-            src={streamUrl}
-          />
-          <div className="stream-fallback">
-            <Video size={28} />
-            <span>若瀏覽器無法直接播放，請開啟來源檢視。</span>
-          </div>
+          <AdaptiveStreamPlayer camera={camera} proxyUrl={streamUrl} />
         </div>
         <SourceLink camera={camera} />
       </div>
@@ -151,7 +142,55 @@ function StreamPreview({ camera }: { camera: Camera }) {
   );
 }
 
-function HlsPlayer({ title, url }: { title: string; url: string }) {
+function AdaptiveStreamPlayer({ camera, proxyUrl }: { camera: Camera; proxyUrl: string }) {
+  const phases = streamPlaybackSequence(camera.streamType);
+  const [phaseIndex, setPhaseIndex] = useState(0);
+  const phase = phases[Math.min(phaseIndex, phases.length - 1)];
+
+  useEffect(() => {
+    setPhaseIndex(0);
+  }, [camera.id, proxyUrl]);
+
+  const tryNextPhase = useCallback(() => {
+    setPhaseIndex((current) => Math.min(current + 1, phases.length - 1));
+  }, [phases.length]);
+
+  return renderAdaptiveStreamPhase(phase, camera, proxyUrl, tryNextPhase);
+}
+
+function renderAdaptiveStreamPhase(
+  phase: StreamPlaybackPhase,
+  camera: Camera,
+  proxyUrl: string,
+  onFailure: () => void
+) {
+  if (phase === "image") {
+    return <img alt={`${camera.title} 即時影像`} onError={onFailure} src={proxyUrl} />;
+  }
+
+  if (phase === "video") {
+    return (
+      <video
+        aria-label={`${camera.title} 即時影像`}
+        autoPlay
+        controls
+        muted
+        onError={onFailure}
+        playsInline
+        preload="metadata"
+        src={proxyUrl}
+      />
+    );
+  }
+
+  if (phase === "hls") {
+    return <HlsPlayer title={camera.title} url={proxyUrl} onFailure={onFailure} />;
+  }
+
+  return <WebpageStreamPlayer title={camera.title} url={camera.streamUrl} />;
+}
+
+function HlsPlayer({ title, url, onFailure }: { title: string; url: string; onFailure?: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -161,14 +200,32 @@ function HlsPlayer({ title, url }: { title: string; url: string }) {
     let cancelled = false;
     let hls: Hls | undefined;
 
+    function reportFailure(message: string) {
+      if (cancelled) return;
+      if (onFailure) {
+        onFailure();
+        return;
+      }
+      setErrorMessage(message);
+    }
+
     setErrorMessage("");
     video.removeAttribute("src");
     video.load();
 
     if (video.canPlayType("application/vnd.apple.mpegurl")) {
+      const handleNativeError = () => {
+        reportFailure("即時影像暫時無法播放，請稍後再試或開啟來源檢視。");
+      };
+      video.addEventListener("error", handleNativeError);
       video.src = url;
       video.load();
-      return;
+      return () => {
+        cancelled = true;
+        video.removeEventListener("error", handleNativeError);
+        video.removeAttribute("src");
+        video.load();
+      };
     }
 
     void import("hls.js/light")
@@ -176,7 +233,7 @@ function HlsPlayer({ title, url }: { title: string; url: string }) {
         if (cancelled || !videoRef.current) return;
 
         if (!Hls.isSupported()) {
-          setErrorMessage("此瀏覽器不支援 HLS 播放，請開啟來源檢視。");
+          reportFailure("此瀏覽器不支援 HLS 播放，請開啟來源檢視。");
           return;
         }
 
@@ -194,18 +251,16 @@ function HlsPlayer({ title, url }: { title: string; url: string }) {
             return;
           }
 
-          setErrorMessage("即時影像暫時無法播放，請稍後再試或開啟來源檢視。");
           nextHls.destroy();
           hls = undefined;
+          reportFailure("即時影像暫時無法播放，請稍後再試或開啟來源檢視。");
         });
 
         nextHls.loadSource(url);
         nextHls.attachMedia(videoRef.current);
       })
       .catch(() => {
-        if (!cancelled) {
-          setErrorMessage("播放器載入失敗，請重新整理或開啟來源檢視。");
-        }
+        reportFailure("播放器載入失敗，請重新整理或開啟來源檢視。");
       });
 
     return () => {
@@ -214,7 +269,7 @@ function HlsPlayer({ title, url }: { title: string; url: string }) {
       video.removeAttribute("src");
       video.load();
     };
-  }, [url]);
+  }, [onFailure, url]);
 
   return (
     <>
