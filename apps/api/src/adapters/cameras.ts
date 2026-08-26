@@ -619,13 +619,26 @@ function buildTitle(roadName: string, location: string, direction: string, fallb
   return parts.length ? parts.join(" ") : fallback;
 }
 
-function detectStreamType(url: string): StreamType {
+export function detectStreamType(url: string): StreamType {
   const lower = url.toLowerCase();
   if (lower.includes(".m3u8")) return "hls";
+  if (isNtpcCctvPlayerUrl(lower)) return "hls";
   if (lower.includes("mjpeg") || lower.includes("mjpg")) return "mjpeg";
   if (lower.includes(".jpg") || lower.includes(".jpeg") || lower.includes(".png")) return "snapshot";
   if (isWebpageStreamUrl(lower)) return "webpage";
   return "unknown";
+}
+
+function isNtpcCctvPlayerUrl(lowerUrl: string): boolean {
+  try {
+    const url = new URL(lowerUrl);
+    return (
+      url.hostname === "atis.ntpc.gov.tw" &&
+      /^\/atis\/showframe4cctv\/[a-z0-9_-]+\/?$/.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function isWebpageStreamUrl(lowerUrl: string): boolean {

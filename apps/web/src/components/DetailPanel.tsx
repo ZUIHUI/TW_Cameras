@@ -1,7 +1,7 @@
 import type Hls from "hls.js";
 import type { ErrorData } from "hls.js";
 import { AlertCircle, ExternalLink, Heart, ShieldCheck, Video, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getCameraStreamUrl } from "../api";
 import { streamPlaybackSequence, type StreamPlaybackPhase } from "../streamPlayback";
 import type { Camera, EnvironmentSummary } from "../types";
@@ -276,6 +276,7 @@ function HlsPlayer({ title, url, onFailure }: { title: string; url: string; onFa
       <video
         ref={videoRef}
         aria-label={`${title} 即時影像`}
+        autoPlay
         controls
         muted
         playsInline

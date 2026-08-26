@@ -12,7 +12,7 @@ import type {
   SearchPlace
 } from "./types";
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api";
+const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL || "/api";
 const API_TIMEOUT_MS = 12000;
 const API_RETRY_DELAY_MS = 500;
 
