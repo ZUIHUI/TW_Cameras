@@ -3,6 +3,7 @@ import type { ErrorData } from "hls.js";
 import { AlertCircle, ExternalLink, Heart, ShieldCheck, Video, X } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getCameraStreamUrl } from "../api";
+import { getNtpcCameraId, resolveNtpcCameraHlsUrl } from "../ntpcCameraStream";
 import { streamPlaybackSequence, type StreamPlaybackPhase } from "../streamPlayback";
 import type { Camera, EnvironmentSummary } from "../types";
 import { WebpageStreamPlayer } from "./WebpageStreamPlayer";
@@ -99,6 +100,17 @@ export function DetailPanel({
 function StreamPreview({ camera }: { camera: Camera }) {
   const streamUrl = getCameraStreamUrl(camera);
 
+  if (getNtpcCameraId(camera)) {
+    return (
+      <div className="stream-preview">
+        <div className="stream-frame">
+          <NtpcHlsPlayer camera={camera} />
+        </div>
+        <SourceLink camera={camera} />
+      </div>
+    );
+  }
+
   if (camera.streamType === "snapshot") {
     return (
       <div className="stream-preview">
@@ -138,6 +150,42 @@ function StreamPreview({ camera }: { camera: Camera }) {
         <HlsPlayer title={camera.title} url={streamUrl} />
       </div>
       <SourceLink camera={camera} />
+    </div>
+  );
+}
+
+function NtpcHlsPlayer({ camera }: { camera: Camera }) {
+  const [streamUrl, setStreamUrl] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    setStreamUrl("");
+    setErrorMessage("");
+
+    void resolveNtpcCameraHlsUrl(camera)
+      .then((url) => {
+        if (!cancelled) setStreamUrl(url);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setErrorMessage(error instanceof Error ? error.message : "新北市攝影機來源暫時無法連線。");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [camera.sourceCameraId, camera.streamUrl]);
+
+  if (streamUrl) {
+    return <HlsPlayer title={camera.title} url={streamUrl} />;
+  }
+
+  return (
+    <div className="stream-fallback visible">
+      <Video size={28} />
+      <span>{errorMessage || "即時影像連線中..."}</span>
     </div>
   );
 }

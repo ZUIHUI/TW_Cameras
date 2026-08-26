@@ -31,7 +31,7 @@ test("HLS cameras start muted playback automatically", () => {
   const camera: Camera = {
     id: "city:C000483",
     source: "新北市交通資訊中心",
-    sourceCameraId: "C000483",
+    sourceCameraId: "direct-hls",
     title: "景新街／景新街383巷",
     category: "city",
     county: "新北市",
@@ -39,9 +39,9 @@ test("HLS cameras start muted playback automatically", () => {
     roadName: "景新街",
     lat: 24.99,
     lon: 121.51,
-    streamUrl: "https://atis.ntpc.gov.tw/ATIS/ShowFrame4CCTV/C000483",
+    streamUrl: "https://example.com/live/direct-hls.m3u8",
     streamType: "hls",
-    sourcePageUrl: "https://atis.ntpc.gov.tw/ATIS/ShowFrame4CCTV/C000483",
+    sourcePageUrl: "https://example.com/live/direct-hls.m3u8",
     attribution: "TDX 運輸資料流通服務 / 新北市",
     status: "unknown",
     updatedAt: "2026-08-26T00:00:00.000Z"
@@ -57,4 +57,37 @@ test("HLS cameras start muted playback automatically", () => {
   );
 
   assert.match(markup, /<video[^>]*autoPlay=""[^>]*muted=""/);
+});
+
+test("New Taipei HLS cameras resolve the official stream before rendering video", () => {
+  const camera: Camera = {
+    id: "city:C000483",
+    source: "新北市交通資訊中心",
+    sourceCameraId: "C000483",
+    title: "景新街／景新街383巷",
+    category: "city",
+    county: "新北市",
+    town: "中和區",
+    roadName: "景新街",
+    lat: 24.99,
+    lon: 121.51,
+    streamUrl: "https://atis.ntpc.gov.tw/ATIS/ShowFrame4CCTV/C000483",
+    streamType: "unknown",
+    sourcePageUrl: "https://atis.ntpc.gov.tw/ATIS/ShowFrame4CCTV/C000483",
+    attribution: "TDX 運輸資料流通服務 / 新北市",
+    status: "unknown",
+    updatedAt: "2026-08-26T00:00:00.000Z"
+  };
+  const markup = renderToStaticMarkup(
+    <DetailPanel
+      camera={camera}
+      environmentError=""
+      isFavorite={false}
+      onClose={() => undefined}
+      onToggleFavorite={() => undefined}
+    />
+  );
+
+  assert.match(markup, /即時影像連線中/);
+  assert.doesNotMatch(markup, /<video/);
 });
