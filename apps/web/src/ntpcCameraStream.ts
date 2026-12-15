@@ -3,7 +3,7 @@ import type { Camera } from "./types";
 const NTPC_PLAYER_HOSTNAME = "atis.ntpc.gov.tw";
 const NTPC_STREAM_API_BASE_URL = "https://apiatis.ntpc.gov.tw/atis-api/device/queryCCTVURL/";
 const NTPC_STREAM_HOSTNAME_PATTERN = /^cctvatis[1-9]\.ntpc\.gov\.tw$/i;
-const NTPC_STREAM_RESOLVE_TIMEOUT_MS = 8000;
+const NTPC_STREAM_RESOLVE_TIMEOUT_MS = 4000;
 
 export function getNtpcCameraId(camera: Pick<Camera, "sourceCameraId" | "streamUrl">): string | undefined {
   let url: URL;
@@ -34,7 +34,8 @@ export function getNtpcCameraId(camera: Pick<Camera, "sourceCameraId" | "streamU
 
 export async function resolveNtpcCameraHlsUrl(
   camera: Pick<Camera, "sourceCameraId" | "streamUrl">,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  signal?: AbortSignal
 ): Promise<string> {
   const cameraId = getNtpcCameraId(camera);
   if (!cameraId) {
@@ -42,7 +43,10 @@ export async function resolveNtpcCameraHlsUrl(
   }
 
   const controller = new AbortController();
-  const timeout = globalThis.setTimeout(() => controller.abort(), NTPC_STREAM_RESOLVE_TIMEOUT_MS);
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  const timeout = globalThis.setTimeout(abort, NTPC_STREAM_RESOLVE_TIMEOUT_MS);
 
   try {
     const response = await fetcher(`${NTPC_STREAM_API_BASE_URL}${encodeURIComponent(cameraId)}`, {
@@ -62,6 +66,7 @@ export async function resolveNtpcCameraHlsUrl(
     }
     throw error;
   } finally {
+    signal?.removeEventListener("abort", abort);
     globalThis.clearTimeout(timeout);
   }
 }

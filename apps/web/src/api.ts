@@ -1,6 +1,7 @@
 import type {
   Camera,
   CameraCatalogResponse,
+  CameraPlaybackResponse,
   EnvironmentSummary,
   GoogleRestaurantItem,
   NearbyTourismResponse,
@@ -33,9 +34,12 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
-async function fetchJsonOnce<T>(path: string, init?: RequestInit): Promise<T> {
+async function fetchJsonOnce<T>(path: string, init?: RequestInit, timeoutMs = path === "/routes" ? 20000 : API_TIMEOUT_MS): Promise<T> {
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), path === "/routes" ? 20000 : API_TIMEOUT_MS);
+  const abort = () => controller.abort();
+  if (init?.signal?.aborted) abort();
+  init?.signal?.addEventListener("abort", abort, { once: true });
+  const timeout = window.setTimeout(abort, timeoutMs);
 
   try {
     const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -60,6 +64,7 @@ async function fetchJsonOnce<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw error;
   } finally {
+    init?.signal?.removeEventListener("abort", abort);
     window.clearTimeout(timeout);
   }
 }
@@ -79,6 +84,11 @@ export function getCameras(): Promise<CameraCatalogResponse> {
 
 export function getCameraStreamUrl(camera: Pick<Camera, "id">): string {
   return `${API_BASE_URL}/cameras/${encodeURIComponent(camera.id)}/stream`;
+}
+
+export function getCameraPlayback(camera: Pick<Camera, "id">, signal?: AbortSignal): Promise<CameraPlaybackResponse> {
+  // A format hint should never delay the fallback player through normal API retries.
+  return fetchJsonOnce<CameraPlaybackResponse>(`/cameras/${encodeURIComponent(camera.id)}/playback`, { signal }, 2000);
 }
 
 export function getEnvironment(county: string): Promise<EnvironmentSummary> {

@@ -1,5 +1,6 @@
 export type CameraCategory = "freeway" | "highway" | "city" | "scenic";
 export type StreamType = "hls" | "mjpeg" | "snapshot" | "webpage" | "unknown";
+export type CameraPlaybackKind = StreamType | "video";
 export type CameraStatus = "online" | "offline" | "unknown";
 export type SourceHealthStatus = "ok" | "partial" | "unavailable";
 
@@ -20,6 +21,15 @@ export interface Camera {
   attribution: string;
   status: CameraStatus;
   updatedAt: string;
+}
+
+export interface CameraPlaybackResponse {
+  playback: {
+    kind: CameraPlaybackKind;
+    contentType: string;
+    resolvedBy: "catalog" | "probe";
+    reachable: boolean;
+  };
 }
 
 export interface VehicleDetector {

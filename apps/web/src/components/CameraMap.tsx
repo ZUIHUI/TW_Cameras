@@ -76,8 +76,18 @@ interface MapCameraState {
 
 class CameraMarkerClusterer extends MarkerClusterer {
   override render() {
-    if (!isMapOverlayProjectionReady(this.getProjection())) return;
+    // SuperCluster has no spatial index before the first batch of cameras.
+    // A later empty result still needs to remove any clusters on screen.
+    if (!this.markers.length && !this.clusters.length) return;
+    const map = this.getMap();
+    if (!(map instanceof google.maps.Map) || !map.getBounds() || !isMapOverlayProjectionReady(this.getProjection())) return;
     super.render();
+  }
+
+  syncMarkers(cache: ReadonlyMap<string, MarkerEntry>) {
+    // The cache already has one marker per key. Avoid repeated includes/indexOf scans.
+    this.markers = Array.from(cache.values(), (entry) => entry.marker);
+    this.render();
   }
 
   setRenderedMarkersVisible(visible: boolean) {
@@ -121,7 +131,6 @@ export function CameraMap({
   const markerCacheRef = useRef<Map<string, MarkerEntry>>(new Map());
   const markerDataRef = useRef<Map<string, MarkerData>>(new Map());
   const markerDescriptorRef = useRef<Map<string, CameraMarkerDescriptor>>(new Map());
-  const indexedMarkerKeysRef = useRef<Set<string>>(new Set());
   const markerVisibilityRecoveryRef = useRef<InteractionVisibilityRecovery | undefined>(undefined);
   const selectedMarkerKeyRef = useRef("");
   const accuracyCircleRef = useRef<google.maps.Circle | undefined>(undefined);
@@ -317,7 +326,6 @@ export function CameraMap({
       markerCacheRef.current.clear();
       markerDataRef.current.clear();
       markerDescriptorRef.current.clear();
-      indexedMarkerKeysRef.current.clear();
       clustererRef.current = undefined;
     };
   }, [map]);
@@ -402,8 +410,6 @@ export function CameraMap({
     if (!map || !clusterer) return;
 
     const plan = planCameraMarkerSync(cameras, markerDescriptorRef.current);
-    const markersToAdd: google.maps.Marker[] = [];
-    const markersToRemove: google.maps.Marker[] = [];
 
     cameras.forEach((camera) => {
       const key = cameraMarkerKey(camera.id);
@@ -418,28 +424,11 @@ export function CameraMap({
       const entry = markerCacheRef.current.get(key);
       if (!entry) return;
 
-      if (indexedMarkerKeysRef.current.delete(key)) {
-        markersToRemove.push(entry.marker);
-      }
       entry.marker.setMap(null);
       markerCacheRef.current.delete(key);
     });
 
-    [...plan.added, ...plan.replaced].forEach((descriptor) => {
-      const entry = ensureMarker({
-        category: descriptor.category,
-        key: descriptor.key,
-        item: descriptor,
-        selected: descriptor.key === selectedMarkerKeyRef.current,
-        title: descriptor.title
-      });
-      if (!indexedMarkerKeysRef.current.has(descriptor.key)) {
-        markersToAdd.push(entry.marker);
-        indexedMarkerKeysRef.current.add(descriptor.key);
-      }
-    });
-
-    plan.updated.forEach((descriptor) => {
+    [...plan.added, ...plan.replaced, ...plan.updated].forEach((descriptor) => {
       ensureMarker({
         category: descriptor.category,
         key: descriptor.key,
@@ -449,14 +438,8 @@ export function CameraMap({
       });
     });
 
-    if (markersToRemove.length) {
-      clusterer.removeMarkers(markersToRemove, true);
-    }
-    if (markersToAdd.length) {
-      clusterer.addMarkers(markersToAdd, true);
-    }
-    if (markersToRemove.length || markersToAdd.length) {
-      clusterer.render();
+    if (plan.removedKeys.length || plan.added.length || plan.replaced.length) {
+      clusterer.syncMarkers(markerCacheRef.current);
     }
     if (markerVisibilityRecoveryRef.current?.isSuppressed()) {
       clusterer.setRenderedMarkersVisible(false);
@@ -574,22 +557,19 @@ export function CameraMap({
     });
     userLocationOverlayRef.current.setPosition(position);
     userLocationOverlayRef.current.setVisible(true);
+  }, [map, userLocation?.accuracy, userLocation?.lat, userLocation?.lon]);
 
-    if (isFiniteNumber(userLocation.heading)) {
-      userLocationOverlayRef.current.setHeading(normalizeHeading(userLocation.heading - mapHeading));
-      userLocationOverlayRef.current.setHeadingVisible(!navigationActive);
+  useEffect(() => {
+    const overlay = userLocationOverlayRef.current;
+    if (!map || !overlay) return;
+
+    if (isFiniteNumber(userLocation?.heading)) {
+      overlay.setHeading(normalizeHeading(userLocation.heading - mapHeading));
+      overlay.setHeadingVisible(!navigationActive);
     } else {
-      userLocationOverlayRef.current.setHeadingVisible(false);
+      overlay.setHeadingVisible(false);
     }
-  }, [
-    map,
-    mapHeading,
-    navigationActive,
-    userLocation?.accuracy,
-    userLocation?.heading,
-    userLocation?.lat,
-    userLocation?.lon
-  ]);
+  }, [map, mapHeading, navigationActive, userLocation?.heading]);
 
   useEffect(() => {
     if (!map) return;

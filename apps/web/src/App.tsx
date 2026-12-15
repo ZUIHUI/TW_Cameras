@@ -17,7 +17,7 @@ import {
   Video,
   X
 } from "lucide-react";
-import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type UIEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type UIEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getCameras,
   getEnvironment,
@@ -38,6 +38,7 @@ import {
   safeWatchPosition,
   subscribeMediaQuery
 } from "./browserSafety";
+import { createCameraSearch, nearestCameras } from "./cameraList";
 import { CameraMap } from "./components/CameraMap";
 import { DetailPanel } from "./components/DetailPanel";
 import { FavoriteCategoryDialog } from "./components/FavoriteCategoryDialog";
@@ -105,6 +106,7 @@ import type {
   VisibleLayers
 } from "./types";
 
+const emptyCameras: Camera[] = [];
 const cameraFilterOptions: Array<{ id: CameraFilter; label: string }> = [
   { id: "all", label: "全部" },
   { id: "freeway", label: "國道" },
@@ -260,18 +262,15 @@ export default function App() {
     nearbyTourismTarget && (isMobileViewport ? activeMobileSheet === "nearby" : cameraFilter === "nearby")
   );
 
-  const rainObservationTarget = useMemo<ObservationTarget | undefined>(() => {
-    if (selectedCamera) {
-      return { lat: selectedCamera.lat, lon: selectedCamera.lon, title: selectedCamera.title };
-    }
-    if (searchPlace) {
-      return { lat: searchPlace.lat, lon: searchPlace.lon, title: searchPlace.title };
-    }
-    if (userLocation) {
-      return { lat: userLocation.lat, lon: userLocation.lon, title: "目前位置" };
-    }
-    return undefined;
-  }, [searchPlace, selectedCamera, userLocation]);
+  // GPS accuracy and compass readings can change many times at the same position.
+  const userLat = userLocation?.lat;
+  const userLon = userLocation?.lon;
+  const userPosition = useMemo(
+    () => userLat === undefined || userLon === undefined ? undefined : { lat: userLat, lon: userLon, title: "目前位置" },
+    [userLat, userLon]
+  );
+  const rainObservationTarget = selectedCamera ?? searchPlace ?? userPosition;
+  const sortOrigin = rainModeActive ? rainObservationTarget : cameraFilter === "nearby" ? searchPlace ?? userPosition : undefined;
   const navigationActive =
     navigationPhase === "navigating" || navigationPhase === "rerouting" || navigationPhase === "arrived";
   const selectedNavigationRoute =
@@ -692,14 +691,14 @@ export default function App() {
 
   useEffect(() => {
     setVisibleCount(80);
-  }, [cameraFilter, favoriteCategoryFilter, query, rainModeActive, rainObservationTarget, visibleLayers.cameras]);
+  }, [cameraFilter, favoriteCategoryFilter, query, rainModeActive, visibleLayers.cameras]);
 
   useEffect(() => {
     const keyword = query.trim();
     setPlacesError("");
 
-    if (keyword.length < 2) {
-      setPlacePredictions([]);
+    setPlacePredictions([]);
+    if (searchPlace || keyword.length < 2) {
       return;
     }
 
@@ -721,7 +720,7 @@ export default function App() {
       active = false;
       window.clearTimeout(timeout);
     };
-  }, [query]);
+  }, [query, searchPlace]);
 
   async function loadCameras() {
     setLoading(true);
@@ -838,7 +837,7 @@ export default function App() {
     };
     const bearingAnchor = lastBearingAnchorRef.current;
     const bearingMovementMeters = bearingAnchor
-      ? distanceKm(bearingAnchor, nextLocation) * 1000
+      ? navigationDistanceMeters(bearingAnchor, nextLocation)
       : 0;
 
     const calculatedHeading =
@@ -877,7 +876,7 @@ export default function App() {
     }
     const previousLocation = lastFollowLocationRef.current;
     const movedEnough =
-      !previousLocation || distanceKm(previousLocation, nextLocation) * 1000 >= LOCATION_FOLLOW_THRESHOLD_METERS;
+      !previousLocation || navigationDistanceMeters(previousLocation, nextLocation) >= LOCATION_FOLLOW_THRESHOLD_METERS;
     const shouldUpdatePosition = movedEnough || focusNextLocationRef.current;
 
     if (shouldUpdatePosition) {
@@ -922,7 +921,7 @@ export default function App() {
     };
   }
 
-  function pauseLocationFollow() {
+  const pauseLocationFollow = useCallback(() => {
     if (locationWatchIdRef.current === undefined) {
       return;
     }
@@ -930,7 +929,7 @@ export default function App() {
     setLocationFollowActive(false);
     setLocationFollowPaused(true);
     focusNextLocationRef.current = false;
-  }
+  }, []);
 
   function handleUserMapGesture() {
     if (
@@ -1102,11 +1101,11 @@ export default function App() {
     });
   }
 
-  function selectCamera(camera: Camera) {
+  const selectCamera = useCallback((camera: Camera) => {
     pauseLocationFollow();
     setSelectedCamera(camera);
     setActiveMobileSheet("detail");
-  }
+  }, [pauseLocationFollow]);
 
   function selectCameraFilter(filter: CameraFilter) {
     setCameraFilter(filter);
@@ -1125,60 +1124,33 @@ export default function App() {
     setFocusedListFilter(undefined);
   }
 
-  const filteredCameras = useMemo(() => {
-    if (!visibleLayers.cameras) {
-      return [];
-    }
-
-    const allCameras = catalog?.cameras ?? [];
-    const normalizedQuery = normalize(query);
-    const activeLocation = searchPlace || userLocation;
-    const rainSortLocation = rainModeActive ? rainObservationTarget : undefined;
-    const shouldFilterText = Boolean(normalizedQuery && !searchPlace);
-
-    const filtered = allCameras.filter((camera) => {
-      const matchesFilter =
-        cameraFilter === "all" ||
-        cameraFilter === "nearby" ||
-        (cameraFilter === "favorites" &&
-          matchesFavoriteCategoryFilter(favoriteCollection, camera.id, favoriteCategoryFilter)) ||
-        camera.category === cameraFilter;
-
-      if (!matchesFilter) return false;
-      if (!shouldFilterText) return true;
-
-      return normalize([camera.title, camera.county, camera.town, camera.roadName, camera.source].join(" ")).includes(
-        normalizedQuery
+  const cameras = catalog?.cameras ?? emptyCameras;
+  const searchCameras = useMemo(() => createCameraSearch(cameras), [cameras]);
+  const searchText = searchPlace ? "" : query.trim();
+  const searchMatches = useMemo(() => searchCameras(searchText), [searchCameras, searchText]);
+  const activeFavorites = cameraFilter === "favorites" ? favoriteCollection : undefined;
+  const categoryMatches = useMemo(() => {
+    if (!visibleLayers.cameras) return emptyCameras;
+    if (cameraFilter === "all" || cameraFilter === "nearby") return searchMatches;
+    if (activeFavorites) {
+      return searchMatches.filter((camera) =>
+        matchesFavoriteCategoryFilter(activeFavorites, camera.id, favoriteCategoryFilter)
       );
-    });
-
-    const sortLocation = rainSortLocation || (cameraFilter === "nearby" ? activeLocation : undefined);
-    if (sortLocation) {
-      return [...filtered]
-        .sort((a, b) => distanceKm(sortLocation, a) - distanceKm(sortLocation, b))
-        .slice(0, 160);
     }
+    return searchMatches.filter((camera) => camera.category === cameraFilter);
+  }, [searchMatches, cameraFilter, activeFavorites, favoriteCategoryFilter, visibleLayers.cameras]);
 
-    return filtered;
-  }, [catalog?.cameras, cameraFilter, favoriteCategoryFilter, favoriteCollection.items, favorites, query, rainModeActive, rainObservationTarget, searchPlace, userLocation, visibleLayers.cameras]);
+  const filteredCameras = useMemo(
+    () => sortOrigin ? nearestCameras(categoryMatches, sortOrigin) : categoryMatches,
+    [categoryMatches, sortOrigin]
+  );
 
   const localSearchMatches = useMemo(() => {
-    const normalizedQuery = normalize(query);
-    if (!normalizedQuery || searchPlace) {
-      return [];
-    }
-
-    const cameraMatches = (catalog?.cameras ?? [])
-      .filter((camera) =>
-        normalize([camera.title, camera.county, camera.town, camera.roadName, camera.source].join(" ")).includes(
-          normalizedQuery
-        )
-      )
-      .slice(0, 8)
-      .map((camera) => ({ id: camera.id, kind: "camera" as const, title: camera.title, subtitle: formatCountyTown(camera), item: camera }));
-
-    return cameraMatches;
-  }, [catalog?.cameras, query, searchPlace]);
+    if (!searchText) return [];
+    return searchMatches.slice(0, 8).map((camera) => ({
+      id: camera.id, kind: "camera" as const, title: camera.title, subtitle: formatCountyTown(camera), item: camera
+    }));
+  }, [searchMatches, searchText]);
 
   const showSearchResults =
     Boolean(query.trim()) && (localSearchMatches.length > 0 || placePredictions.length > 0 || placesError || searching);
@@ -1272,10 +1244,42 @@ export default function App() {
       ? favoriteCollection.categories.find((category) => category.id === favoriteCategoryFilter)?.name
       : undefined;
   const isFocusedList = Boolean(focusedListFilter);
-  const listDistanceOrigin = rainModeActive ? rainObservationTarget : searchPlace ?? (cameraFilter === "nearby" ? userLocation : undefined);
+  const listDistanceOrigin = sortOrigin ?? searchPlace;
   const rainWeather = selectedCamera ? environment : rainEnvironment;
   const rainWeatherError = selectedCamera ? environmentError : rainEnvironmentError;
-  const visibleCameras = filteredCameras.slice(0, visibleCount);
+  const visibleCameras = useMemo(() => filteredCameras.slice(0, visibleCount), [filteredCameras, visibleCount]);
+  const cameraRows = useMemo(() =>
+    visibleCameras.map((camera) => {
+      const distanceText = formatListDistance(listDistanceOrigin, camera);
+
+      return (
+        <button
+          className={camera.id === selectedCamera?.id ? "camera-item active" : "camera-item"}
+          key={camera.id}
+          onClick={() => selectCamera(camera)}
+          type="button"
+        >
+          <span className={`camera-dot ${camera.category}`} />
+          <span className="camera-copy">
+            <strong>{camera.title}</strong>
+            <span className="camera-meta">
+              <small>
+                {formatCountyTown(camera)} · {categoryLabel(camera.category)} · {camera.streamType.toUpperCase()}
+              </small>
+              {favorites.has(camera.id) && (
+                <small className="favorite-category-label">
+                  收藏：{favoriteCategoryLabel(favoriteCollection, camera.id)}
+                </small>
+              )}
+              {distanceText && <span className="camera-distance">{distanceText}</span>}
+            </span>
+          </span>
+          {favorites.has(camera.id) && <Heart className="favorite-mark" size={16} fill="currentColor" />}
+        </button>
+      );
+    }),
+    [visibleCameras, listDistanceOrigin, selectedCamera?.id, selectCamera, favorites, favoriteCollection]
+  );
   const shownItemCount = visibleCameras.length;
   const totalFilteredCount = filteredCameras.length;
   const canLoadMore = filteredCameras.length > visibleCameras.length;
@@ -1868,55 +1872,23 @@ export default function App() {
   }
 
   function renderMobilePointList() {
-    const mobileShownItemCount = visibleCameras.length;
-    const mobileTotalFilteredCount = filteredCameras.length;
-    const mobileCanLoadMore = filteredCameras.length > visibleCameras.length;
-
     return (
       <>
         <div className="meta-row">
-          <span>{loading ? "載入點位中" : `${mobileShownItemCount.toLocaleString()} / ${mobileTotalFilteredCount.toLocaleString()} 個點位`}</span>
+          <span>{loading ? "載入點位中" : `${shownItemCount.toLocaleString()} / ${totalFilteredCount.toLocaleString()} 個點位`}</span>
           {catalog?.updatedAt && <span>{formatRelativeTime(catalog.updatedAt)}</span>}
         </div>
         <div className="camera-list mobile-point-list" aria-label="點位清單">
-          {visibleLayers.cameras && visibleCameras.map((camera) => {
-            const distanceText = formatListDistance(listDistanceOrigin, camera);
+          {cameraRows}
 
-            return (
-              <button
-                className={camera.id === selectedCamera?.id ? "camera-item active" : "camera-item"}
-                key={camera.id}
-                onClick={() => selectCamera(camera)}
-                type="button"
-              >
-                <span className={`camera-dot ${camera.category}`} />
-                <span className="camera-copy">
-                  <strong>{camera.title}</strong>
-                  <span className="camera-meta">
-                    <small>
-                      {formatCountyTown(camera)} · {categoryLabel(camera.category)} · {camera.streamType.toUpperCase()}
-                    </small>
-                    {favorites.has(camera.id) && (
-                      <small className="favorite-category-label">
-                        收藏：{favoriteCategoryLabel(favoriteCollection, camera.id)}
-                      </small>
-                    )}
-                    {distanceText && <span className="camera-distance">{distanceText}</span>}
-                  </span>
-                </span>
-                {favorites.has(camera.id) && <Heart className="favorite-mark" size={16} fill="currentColor" />}
-              </button>
-            );
-          })}
-
-          {!loading && !mobileShownItemCount && (
+          {!loading && !shownItemCount && (
             <div className="empty-state">
               <Video size={22} />
               <span>{emptyStateText}</span>
             </div>
           )}
 
-          {mobileCanLoadMore && (
+          {canLoadMore && (
             <div className="load-more-row">
               <button className="action-button" type="button" onClick={() => setVisibleCount((count) => count + 80)}>
                 載入更多點位
@@ -2194,7 +2166,7 @@ export default function App() {
       data-theme={timeTheme}
     >
       <CameraMap
-        cameras={navigationActive ? [] : filteredCameras}
+        cameras={navigationActive ? emptyCameras : filteredCameras}
         selectedCamera={navigationActive ? undefined : selectedCamera}
         radarOverlay={!navigationActive && visibleLayers.radar ? radarOverlay : undefined}
         radarOpacity={radarOpacity}
@@ -2520,35 +2492,7 @@ export default function App() {
         )}
 
         <div className="camera-list" aria-label="點位清單">
-          {visibleLayers.cameras && visibleCameras.map((camera) => {
-            const distanceText = formatListDistance(listDistanceOrigin, camera);
-
-            return (
-              <button
-                className={camera.id === selectedCamera?.id ? "camera-item active" : "camera-item"}
-                key={camera.id}
-                onClick={() => selectCamera(camera)}
-                type="button"
-              >
-                <span className={`camera-dot ${camera.category}`} />
-                <span className="camera-copy">
-                  <strong>{camera.title}</strong>
-                  <span className="camera-meta">
-                    <small>
-                      {formatCountyTown(camera)} · {categoryLabel(camera.category)} · {camera.streamType.toUpperCase()}
-                    </small>
-                    {favorites.has(camera.id) && (
-                      <small className="favorite-category-label">
-                        收藏：{favoriteCategoryLabel(favoriteCollection, camera.id)}
-                      </small>
-                    )}
-                    {distanceText && <span className="camera-distance">{distanceText}</span>}
-                  </span>
-                </span>
-                {favorites.has(camera.id) && <Heart className="favorite-mark" size={16} fill="currentColor" />}
-              </button>
-            );
-          })}
+          {cameraRows}
 
           {!loading && !shownItemCount && (
             <div className="empty-state">
@@ -3247,10 +3191,6 @@ function getEmptyStateText({
   return "沒有符合條件的點位。";
 }
 
-function normalize(value: string) {
-  return value.toLowerCase().replaceAll("台", "臺").trim();
-}
-
 function cameraLoadErrorMessage(error: unknown, hasCatalog: boolean) {
   const message = error instanceof Error ? error.message : String(error);
   return hasCatalog ? `來源暫時不穩，已保留可用資料。${message}` : message;
@@ -3265,7 +3205,7 @@ function formatListDistance(origin: { lat: number; lon: number } | undefined, it
     return "";
   }
 
-  const km = distanceKm(origin, item);
+  const km = navigationDistanceMeters(origin, item) / 1000;
   if (km < 1) {
     return `距離 ${Math.max(1, Math.round(km * 1000))} 公尺`;
   }
@@ -3312,22 +3252,6 @@ function formatRadarTime(value: string) {
     hour: "2-digit",
     minute: "2-digit"
   }).format(date);
-}
-
-function distanceKm(location: { lat: number; lon: number }, item: { lat: number; lon: number }) {
-  const earthRadiusKm = 6371;
-  const dLat = toRad(item.lat - location.lat);
-  const dLon = toRad(item.lon - location.lon);
-  const lat1 = toRad(location.lat);
-  const lat2 = toRad(item.lat);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.sin(dLon / 2) * Math.sin(dLon / 2) * Math.cos(lat1) * Math.cos(lat2);
-  return earthRadiusKm * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function toRad(value: number) {
-  return (value * Math.PI) / 180;
 }
 
 function resolveControlPanelSnap(current: ControlPanelSnap, offset: number): ControlPanelSnap {

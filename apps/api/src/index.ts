@@ -2,6 +2,7 @@ import cors from "@fastify/cors";
 import Fastify from "fastify";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
+import { inspectCameraPlayback } from "./adapters/cameraPlayback.js";
 import { fetchCameraStreamResponse } from "./adapters/cameraStream.js";
 import { getCameraCatalog } from "./adapters/cameras.js";
 import {
@@ -66,6 +67,18 @@ app.get<{ Params: { id: string } }>("/api/cameras/:id", async (request, reply) =
       stale: catalog.stale,
       error: catalog.error
     }
+  };
+});
+
+app.get<{ Params: { id: string } }>("/api/cameras/:id/playback", async (request, reply) => {
+  const catalog = await getCameraCatalog();
+  const camera = catalog.value.cameras.find((item) => item.id === request.params.id);
+  if (!camera) {
+    return reply.code(404).send({ error: "Camera not found" });
+  }
+
+  return {
+    playback: await inspectCameraPlayback(camera)
   };
 });
 

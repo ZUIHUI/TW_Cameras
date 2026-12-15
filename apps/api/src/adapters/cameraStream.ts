@@ -1,5 +1,6 @@
 import { UpstreamError } from "../http.js";
 import type { Camera } from "../types.js";
+import { isPublicCameraUrl } from "./cameraPlayback.js";
 
 const STREAM_HEADER_TIMEOUT_MS = 12000;
 const NTPC_STREAM_RESOLVE_TIMEOUT_MS = 8000;
@@ -73,6 +74,9 @@ export async function fetchCameraStreamResponse(
 
 async function resolveCameraStreamTarget(camera: Camera, requestUrl: string, fetcher: typeof fetch): Promise<URL> {
   const originalUrl = toHttpUrl(camera.streamUrl, "Camera stream URL is invalid.");
+  if (!isPublicCameraUrl(originalUrl.toString())) {
+    throw new UpstreamError("Camera stream URL is not a public internet address.", 400);
+  }
   const ntpcCameraId = getNtpcPlayerCameraId(originalUrl, camera.sourceCameraId);
   const requestedTarget = new URL(requestUrl, "http://localhost").searchParams.get("url");
   if (!requestedTarget) {
@@ -80,6 +84,9 @@ async function resolveCameraStreamTarget(camera: Camera, requestUrl: string, fet
   }
 
   const targetUrl = toHttpUrl(requestedTarget, "Requested stream segment URL is invalid.");
+  if (!isPublicCameraUrl(targetUrl.toString())) {
+    throw new UpstreamError("Requested stream segment is not a public internet address.", 400);
+  }
   const allowed = ntpcCameraId
     ? isAllowedNtpcStreamTarget(ntpcCameraId, targetUrl)
     : isAllowedStreamTarget(originalUrl, targetUrl);

@@ -4,7 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DetailPanel } from "../src/components/DetailPanel";
 import { WebpageStreamPlayer } from "../src/components/WebpageStreamPlayer";
-import { streamPlaybackSequence } from "../src/streamPlayback";
+import { applyPlaybackHint, initialPlaybackKind, startPlayback, streamPlaybackSequence } from "../src/streamPlayback";
 import type { Camera } from "../src/types";
 
 test("webpage camera tries the provider's embeddable player", () => {
@@ -22,9 +22,53 @@ test("webpage camera tries the provider's embeddable player", () => {
   assert.doesNotMatch(markup, /此來源禁止內嵌/);
 });
 
-test("unknown streams try each browser playback mode before the source page", () => {
-  assert.deepEqual(streamPlaybackSequence("unknown"), ["image", "video", "hls", "webpage"]);
-  assert.deepEqual(streamPlaybackSequence("mjpeg"), ["image", "webpage"]);
+test("resolved streams prefer direct playback and retain proxy and source fallbacks", () => {
+  assert.deepEqual(streamPlaybackSequence("mjpeg"), ["direct-image", "proxy-image", "webpage"]);
+  assert.deepEqual(streamPlaybackSequence("video"), ["direct-video", "proxy-video", "webpage"]);
+  assert.deepEqual(streamPlaybackSequence("hls"), ["direct-hls", "proxy-hls", "webpage"]);
+  assert.deepEqual(streamPlaybackSequence("webpage"), ["webpage"]);
+  assert.deepEqual(streamPlaybackSequence("unknown"), [
+    "direct-image",
+    "proxy-image",
+    "direct-video",
+    "proxy-video",
+    "direct-hls",
+    "proxy-hls",
+    "webpage"
+  ]);
+});
+
+test("MJPEG cameras try the official direct image before the Vercel proxy", () => {
+  const camera: Camera = {
+    id: "city:mjpeg-sample",
+    source: "臺南市交通資訊中心",
+    sourceCameraId: "mjpeg-sample",
+    title: "臺南市區攝影機",
+    category: "city",
+    county: "臺南市",
+    town: "中西區",
+    roadName: "民生路",
+    lat: 22.99,
+    lon: 120.2,
+    streamUrl: "https://trafficvideo.tainan.gov.tw/sample",
+    streamType: "mjpeg",
+    sourcePageUrl: "https://trafficvideo.tainan.gov.tw/sample",
+    attribution: "TDX 運輸資料流通服務 / 臺南市",
+    status: "unknown",
+    updatedAt: "2026-08-26T00:00:00.000Z"
+  };
+  const markup = renderToStaticMarkup(
+    <DetailPanel
+      camera={camera}
+      environmentError=""
+      isFavorite={false}
+      onClose={() => undefined}
+      onToggleFavorite={() => undefined}
+    />
+  );
+
+  assert.match(markup, /<img[^>]*src="https:\/\/trafficvideo\.tainan\.gov\.tw\/sample"/);
+  assert.doesNotMatch(markup, /\/api\/cameras\/city%3Amjpeg-sample\/stream/);
 });
 
 test("HLS cameras start muted playback automatically", () => {
@@ -90,4 +134,33 @@ test("New Taipei HLS cameras resolve the official stream before rendering video"
 
   assert.match(markup, /即時影像連線中/);
   assert.doesNotMatch(markup, /<video/);
+});
+
+test("unknown URLs with a media extension skip the format probe", () => {
+  for (const [url, expected] of [
+    ["cam.MP4?token=a", "video"], ["cam.webm", "video"], ["cam.ogv", "video"],
+    ["live.m3u8#x", "hls"], ["live.mjpg", "mjpeg"], ["cam.webp", "snapshot"],
+    ["player?url=cam.mp4", undefined]
+  ] as const) {
+    assert.equal(initialPlaybackKind({ streamUrl: "https://example.com/" + url, streamType: "unknown" }), expected);
+  }
+  assert.equal(initialPlaybackKind({ streamUrl: "https://example.com/clip.mp4", streamType: "webpage" }), "webpage");
+});
+
+test("a successful direct attempt ignores late probe responses", () => {
+  const pending = startPlayback();
+  assert.deepEqual(pending.phases, ["direct-image", "direct-video"]);
+  const ready = applyPlaybackHint({ probing: true, phases: ["direct-video"] }, "video");
+  assert.deepEqual(ready.phases, ["direct-video", "proxy-video", "webpage"]);
+  assert.equal(applyPlaybackHint(ready, "hls"), ready);
+  assert.deepEqual(applyPlaybackHint(pending, "hls"), startPlayback("hls"));
+});
+
+test("a failed direct attempt is not repeated after the probe finishes", () => {
+  const pending = { probing: true, phases: [] };
+  assert.deepEqual(applyPlaybackHint(pending, "snapshot").phases, ["proxy-image", "webpage"]);
+  assert.deepEqual(applyPlaybackHint(pending, "video").phases, ["proxy-video", "webpage"]);
+  assert.deepEqual(applyPlaybackHint(pending, "unknown").phases, [
+    "proxy-image", "proxy-video", "direct-hls", "proxy-hls", "webpage"
+  ]);
 });

@@ -54,3 +54,17 @@ test("New Taipei resolver rejects mismatched cameras and untrusted stream hosts"
     /編號不符/
   );
 });
+
+test("switching cameras stops a pending New Taipei stream lookup", async () => {
+  const controller = new AbortController();
+  let requestSignal: AbortSignal | null | undefined;
+  const pending = resolveNtpcCameraHlsUrl(camera, (_url, options) => {
+    requestSignal = options?.signal;
+    return new Promise<Response>((_, reject) => {
+      requestSignal?.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError")));
+    });
+  }, controller.signal);
+  controller.abort();
+  assert.equal(requestSignal?.aborted, true);
+  await assert.rejects(pending);
+});

@@ -2,6 +2,15 @@ export type CameraCategory = "freeway" | "highway" | "city" | "scenic";
 
 export type StreamType = "hls" | "mjpeg" | "snapshot" | "webpage" | "unknown";
 
+export type CameraPlaybackKind = StreamType | "video";
+
+export interface CameraPlayback {
+  kind: CameraPlaybackKind;
+  contentType: string;
+  resolvedBy: "catalog" | "probe";
+  reachable: boolean;
+}
+
 export type CameraStatus = "online" | "offline" | "unknown";
 
 export type SourceHealthStatus = "ok" | "partial" | "unavailable";
